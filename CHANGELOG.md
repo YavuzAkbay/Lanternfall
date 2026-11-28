@@ -2,6 +2,11 @@
 
 Selene (theme) and Selene Core (add-on) share one version number and are released together.
 
+## 1.5.15-2 - 2026-11-28 (Lanternfall Core 1.5.15; Lanternfall Browser 0.8.2)
+
+- The "Controller idle" note no longer sits in the middle of the screen. It now appears small in the bottom-right corner, in the Browser, in YouTube and over a playing video, and it fades away after 3 seconds instead of 8.
+- The README explains why YouTube can keep buffering on a fast connection: when YouTube turns Lanternfall's own requests away, videos come through a busy public Invidious server instead. It also shows where Playnite's log says which source a video used.
+
 ## 1.5.15 - 2026-11-27 (Lanternfall Core 1.5.15; Lanternfall Browser 0.8.0)
 
 - A new look for buttons, panels and focus, inspired by liquid glass. Every button is now a solid dark-gray glass with a thin rim that catches the light on its rounded ends and fades away along the straight edges. Every panel, dialog, menu, card and notice gets the same rim. It follows your color theme everywhere: the home screen, dialogs, settings, menus, the profile picker, the Browser and YouTube.

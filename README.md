@@ -89,6 +89,12 @@ are installed by hand: download the files the release notes name and open them a
 that happens a fix may come in a new Lanternfall Browser release (**Menu → Update**, or look in the
 [releases](../../releases)). Nothing newer yet? Report it (**Menu → Report a problem**).
 
+**If YouTube keeps buffering on a fast connection.** When YouTube turns away Lanternfall's own requests ("confirm you're
+not a bot"), videos are fetched through a public [Invidious](https://invidious.io) server instead. Those servers are run
+by volunteers and are often busy, so playback can stall even on a fast line. Your connection isn't the problem. You can
+see which source a video used in Playnite's `extensions.log` (in `%APPDATA%\Playnite`): look for the
+`SeleneBrowser: YouTube` lines. Trying again later often helps, since YouTube's refusal usually doesn't last.
+
 **About YouTube.** Lanternfall is not affiliated with YouTube or Google. Using YouTube through a third-party app can go
 against YouTube's Terms of Service, and what is allowed depends on where you live: you use that part at your own risk
 and are responsible for following the rules that apply to you. Lanternfall does not host, download or re-distribute

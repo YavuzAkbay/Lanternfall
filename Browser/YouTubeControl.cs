@@ -1847,8 +1847,8 @@ namespace SeleneBrowser
             content.Children.Add(msg);
             design.Children.Add(content);
 
-            // passive pad-rest chip while browsing: top centre under the bar, over the content but under the hints / menu / toast.
-            browseRestChip.View.Margin = new Thickness(0, 114, 0, 0);
+            // passive pad-rest chip while browsing: bottom-right above the hint line, under the hints / menu / toast.
+            browseRestChip.View.Margin = new Thickness(0, 0, 64, 96);
             Grid.SetRowSpan(browseRestChip.View, 2);
             design.Children.Add(browseRestChip.View);
 

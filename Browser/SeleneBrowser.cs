@@ -1392,8 +1392,8 @@ namespace SeleneBrowser
             toastFade = new Fader(toast, 10);
             chrome.Children.Add(toast);
 
-            // passive pad-rest chip: above the page, never hit-tested or focused (the toast owns the bottom centre)
-            restChip.View.Margin = new Thickness(0, 14, 0, 0);
+            // passive pad-rest chip: bottom-right over the page, never hit-tested or focused (the toast owns the bottom centre)
+            restChip.View.Margin = new Thickness(0, 0, 40, 40);
             Panel.SetZIndex(restChip.View, 7);
             chrome.Children.Add(restChip.View);
 

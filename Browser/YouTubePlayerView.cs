@@ -232,8 +232,8 @@ namespace SeleneBrowser
             d.Children.Add(relatedPanel);
 
             // passive pad-rest chip: the player WebView2 is windowed, so this must live in the chrome grid that
-            // PlayerOverlayWindow draws in its own click-through window (just below the 190 px top bar).
-            playerRestChip.View.Margin = new Thickness(0, 200, 0, 0);
+            // PlayerOverlayWindow draws in its own click-through window (bottom-right corner of the picture).
+            playerRestChip.View.Margin = new Thickness(0, 0, 50, 40);
             d.Children.Add(playerRestChip.View);
 
             d.Children.Add(picker);

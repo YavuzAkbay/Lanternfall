@@ -25,17 +25,17 @@ namespace SeleneBrowser
 
         public RestChip()
         {
-            label = Theme.Text("", 20, Theme.Ink);   // the theme's font, couch-readable
+            label = Theme.Text("", 18, Theme.Ink);   // the theme's font; a small corner chip
             label.IsHitTestVisible = false;
             label.Focusable = false;
             label.TextWrapping = TextWrapping.Wrap;
-            label.MaxWidth = 1100;
+            label.MaxWidth = 620;
             chip = new Border
             {
                 Child = label,
-                Padding = new Thickness(26, 10, 28, 11),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Top,
+                Padding = new Thickness(22, 8, 24, 9),
+                HorizontalAlignment = HorizontalAlignment.Right,   // bottom-right corner, out of the picture's way
+                VerticalAlignment = VerticalAlignment.Bottom,
                 IsHitTestVisible = false,
                 Focusable = false,
                 Visibility = Visibility.Collapsed,
@@ -101,8 +101,8 @@ namespace SeleneBrowser
             if (value == "armed" || value == "off") target = 0.5;   // persistent but very subtle
             else if (value == "verify") target = 0.82;              // an active instruction, stays until it changes
             else target = 0.92;                                     // low / verified / verifyfail: passive reminder
-            if (value == "low" || value == "verified" || value == "verifyfail")
-                autoHideAt = Environment.TickCount + 8000;
+            if (value == "low") autoHideAt = Environment.TickCount + 3000;   // "Controller idle": a brief note
+            else if (value == "verified" || value == "verifyfail") autoHideAt = Environment.TickCount + 8000;
             chip.Visibility = Visibility.Visible;
             Fade(target, token);
         }
