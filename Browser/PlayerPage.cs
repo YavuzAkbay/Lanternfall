@@ -149,7 +149,7 @@ var CFG = /*NOMAD_CFG*/;
         abr: { enabled: true, defaultBandwidthEstimate: 25000000 },
         // the manifest answer waits for the stream lookup (a fresh=1 reload can take tens of seconds): no stall limit there
         manifest: { retryParameters: { maxAttempts: 3, baseDelay: 1000, backoffFactor: 2, timeout: 90000, stallTimeout: 0, connectionTimeout: 0 } },
-        streaming: { bufferingGoal: 45, rebufferingGoal: 2, bufferBehind: 30, retryParameters: rp }
+        streaming: { bufferingGoal: 60, rebufferingGoal: 2, bufferBehind: 30, retryParameters: rp }
       });
       // only CRITICAL (severity 2) errors matter; recoverable ones (1) are retried by shaka itself and must not touch the UI
       player.addEventListener('error', function(e){
@@ -252,7 +252,7 @@ var CFG = /*NOMAD_CFG*/;
     if (CFG.error) return;
     if (!window.Hls) { S.err = 'Could not load the live player library. Check your internet connection.'; return; }
     if (!Hls.isSupported()) { S.err = 'This browser cannot play live streams.'; return; }
-    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDurationCount: 3, maxBufferLength: 30, backBufferLength: 300,
+    hls = new Hls({ enableWorker: true, lowLatencyMode: false, liveSyncDurationCount: 3, maxBufferLength: 45, backBufferLength: 300,
       manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 6, fragLoadingMaxRetry: 6 });
     hls.on(Hls.Events.MANIFEST_PARSED, function(){
       S.ready = true;
@@ -388,8 +388,10 @@ var CFG = /*NOMAD_CFG*/;
 })();
 </script></body></html>";
 
-        const string ShakaTag = "<script src='https://cdn.jsdelivr.net/npm/shaka-player@4.11.7/dist/shaka-player.compiled.js'></script>";
-        const string HlsTag = "<script src='https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js'></script>";
+        // vendored (Browser\lib\player, copied beside the DLL by build.ps1 and served as /lib/...): playback must not wait
+        // on a CDN being reachable
+        const string ShakaTag = "<script src='/lib/shaka-player.compiled.js'></script>";
+        const string HlsTag = "<script src='/lib/hls.min.js'></script>";
 
         public static string Build(string cfgJson) { return Build(cfgJson, "dash"); }
 

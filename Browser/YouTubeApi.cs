@@ -1106,7 +1106,7 @@ namespace SeleneBrowser
                 if (!YouTubeWeb.Available) return WebProblem(videoId, "unavailable (no WebView2 runtime or ytweb files)", false);
                 System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                 string why;
-                string json = YouTubeWeb.Resolve(videoId, 40000, out why);
+                string json = YouTubeWeb.Resolve(videoId, 20000, out why);   // a healthy resolve takes ~2 s; hanging longer delays every fallback too
                 if (json == null) return WebProblem(videoId, why, true);
                 object root = Jx.Parse(json);
                 string status = Jx.Str(root, "playabilityStatus", "status");

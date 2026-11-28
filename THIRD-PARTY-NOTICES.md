@@ -10,7 +10,8 @@ own", that is Selene's work, reused under its MIT License.
 - Microsoft Edge WebView2 SDK (`Browser/lib/webview2`): Copyright (C) Microsoft Corporation, BSD 3-Clause License
   (`Browser/lib/webview2/LICENSE.txt`).
 - shaka-player 4.11.7 (https://github.com/shaka-project/shaka-player, Apache License 2.0, Copyright Google LLC) and
-  hls.js 1.5.17 (https://github.com/video-dev/hls.js, Apache License 2.0): loaded by the player page from jsDelivr, not bundled.
+  hls.js 1.5.17 (https://github.com/video-dev/hls.js, Apache License 2.0): vendored in `Browser/lib/player`
+  (`LICENSE-shaka.txt`, `LICENSE-hls.txt`) and served to the player page by the add-on's own local server.
 - FreeTube (https://github.com/FreeTubeApp/FreeTube, AGPL-3.0): only its data files are read, read-only; no FreeTube code is used.
 - SponsorBlock (https://sponsor.ajay.app): segment data is fetched from its public API; the data is CC BY-NC-SA 4.0.
 - Invidious (https://invidious.io) public instances are used as a fallback for streams; no Invidious code is used.

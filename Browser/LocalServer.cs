@@ -196,6 +196,8 @@ namespace SeleneBrowser
             }
             Result<StreamInfo> r = YouTubeApi.GetStreamsSync(videoId);
             if (!r.Ok) return r;
+            // which backend served this video (innertube / web / invidious / innertube-live): the first line to look at when playback stalls
+            logger.Info("SeleneBrowser: YouTube " + videoId + " source=" + (string.IsNullOrEmpty(r.Value.Source) ? "?" : r.Value.Source));
             Register(r.Value);
             return r;
         }
@@ -539,6 +541,7 @@ namespace SeleneBrowser
             if (p == "/bergamot/host.html") { SendText(ns, 200, "text/html; charset=utf-8", BergamotHost.HostPage(), head, keep); return keep; }
             if (p.StartsWith("/bergamot/worker/", StringComparison.Ordinal)) return BergamotEngineFile(ns, p.Substring(17), head, keep);
             if (p.StartsWith("/bergamot/model/", StringComparison.Ordinal)) return BergamotModelFile(ns, p.Substring(16), head, keep);
+            if (p.StartsWith("/lib/", StringComparison.Ordinal)) return ServeLibFile(ns, p.Substring(5), head, keep);
             if (p == "/health") { SendText(ns, 200, "text/plain", "ok", head, keep); return keep; }
             SendText(ns, 404, "text/plain", "Not found", head, keep);
             return keep;
@@ -895,6 +898,25 @@ namespace SeleneBrowser
             return keep;
         }
 
+        // the vendored player libraries (shaka-player, hls.js; copied beside the DLL by build.ps1): the player page loads
+        // them from here instead of a CDN, so playback never waits on a third-party CDN being reachable. Only known file
+        // names are served, so the path can never wander.
+        static bool ServeLibFile(NetworkStream ns, string name, bool head, bool keep)
+        {
+            string type;
+            if (name == "shaka-player.compiled.js" || name == "hls.min.js") type = "text/javascript; charset=utf-8";
+            else type = null;
+            if (type == null) { SendText(ns, 404, "text/plain", "Not found", head, keep); return keep; }
+            try
+            {
+                string f = Path.Combine(Path.GetDirectoryName(typeof(LocalServer).Assembly.Location), Path.Combine("lib", name));
+                if (!File.Exists(f)) { SendText(ns, 404, "text/plain", "Player library missing", head, keep); return keep; }
+                SendBytes(ns, 200, type, File.ReadAllBytes(f), head, keep);
+            }
+            catch (Exception e) { SendText(ns, 500, "text/plain", e.Message, head, keep); }
+            return keep;
+        }
+
         // one model file of one known pair, from the downloaded models folder; only catalogued names are served, so the
         // path can never wander. manifest.json is generated from the catalog (the engine page reads it before fetching).
         static bool BergamotModelFile(NetworkStream ns, string rest, bool head, bool keep)
@@ -1031,9 +1053,12 @@ namespace SeleneBrowser
         // barely above 4K VP9's ~27 Mbit/s: one long request per subsegment meant stalls and ABR drops. A big range is
         // fetched as PieceSize pieces, PieceParallel at a time, and written to the player in order. A piece that breaks
         // (connection reset, short read) is retried on its own instead of the player throwing away the whole subsegment.
+        // The first piece is small (HeadPiece): the response headers then go out after a fraction of a second instead of
+        // after a whole 3 MB piece, which was measurable delay on every subsegment request (start, seek, ABR probe).
         const long PieceMin = 6L * 1024 * 1024;
         const long PieceSize = 3L * 1024 * 1024;
-        const int PieceParallel = 4;
+        const long HeadPiece = 512L * 1024;
+        const int PieceParallel = 6;
 
         class Piece { public int Status; public byte[] Data; public string ContentType; public string Total; }
         class CancelBox { public volatile bool Cancelled; }
@@ -1042,14 +1067,18 @@ namespace SeleneBrowser
         /// pass-through instead); otherwise the keep-alive result.</summary>
         static bool? ProxyPieces(NetworkStream ns, TokenEntry te, long a, long b, bool keep)
         {
-            int n = (int)((b - a) / PieceSize) + 1;
+            long total = b - a + 1;
+            long head = Math.Min(total, HeadPiece);
+            int n = (int)((total - head + PieceSize - 1) / PieceSize) + 1;   // one head piece, the rest in PieceSize steps
             Task<Piece>[] tasks = new Task<Piece>[n];
             CancelBox cancel = new CancelBox();
             string url = te.Url, ua = te.Ua ?? Http.VrUA;
             int next = 0;
             Func<int, Task<Piece>> start = delegate (int i)
             {
-                long s = a + i * PieceSize, e = Math.Min(b, s + PieceSize - 1);
+                long s, e;
+                if (i == 0) { s = a; e = Math.Min(b, a + head - 1); }
+                else { s = a + head + (i - 1) * PieceSize; e = Math.Min(b, s + PieceSize - 1); }
                 return Task.Run(() => FetchPiece(url, ua, s, e, cancel));
             };
             try

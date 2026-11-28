@@ -22,6 +22,10 @@ Copy-Item (Join-Path $root 'lib\webview2\*.dll') $out -Force
 # BergamotHost.cs - without these files the service silently falls back to Google Translate
 New-Item -ItemType Directory -Force (Join-Path $out 'bergamot') | Out-Null
 Copy-Item (Join-Path $root 'lib\bergamot\translator-worker.js'), (Join-Path $root 'lib\bergamot\bergamot-translator-worker.js'), (Join-Path $root 'lib\bergamot\bergamot-translator-worker.wasm') (Join-Path $out 'bergamot') -Force
+# Player libraries (shaka-player Apache-2.0, hls.js Apache-2.0 - see THIRD-PARTY-NOTICES.md): served as /lib/... by
+# LocalServer, so the player page never waits on a CDN
+New-Item -ItemType Directory -Force (Join-Path $out 'lib') | Out-Null
+Copy-Item (Join-Path $root 'lib\player\*.js'), (Join-Path $root 'lib\player\LICENSE-*.txt') (Join-Path $out 'lib') -Force
 # Optional web route files (YouTubeWeb.cs), not in this repository: copied only when present; without them the route
 # reports itself unavailable and playback uses the other sources.
 $ytweb = Join-Path $root 'ytweb'

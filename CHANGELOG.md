@@ -2,6 +2,13 @@
 
 Selene (theme) and Selene Core (add-on) share one version number and are released together.
 
+## 1.5.15-3 - 2026-11-28 (Lanternfall Core 1.5.15; Lanternfall Browser 0.8.3)
+
+- Videos start sooner. The player libraries (shaka-player, hls.js) are now part of the add-on instead of being fetched from a CDN, so a video no longer waits on a third-party server before it can begin.
+- Every big video part starts arriving sooner: the first piece of a download is kept small so it begins immediately, and six connections run in parallel instead of four.
+- The player keeps about a minute of video ready ahead instead of 45 seconds (live streams 45 instead of 30), so a short dip in the source no longer stalls the picture.
+- Playnite's `extensions.log` now prints one clear line for every video - `SeleneBrowser: YouTube <id> source=...` - saying which source served it (YouTube's own API, the web route or a public Invidious server), so "it buffers" can be pinned down quickly.
+
 ## 1.5.15-2 - 2026-11-28 (Lanternfall Core 1.5.15; Lanternfall Browser 0.8.2)
 
 - The "Controller idle" note no longer sits in the middle of the screen. It now appears small in the bottom-right corner, in the Browser, in YouTube and over a playing video, and it fades away after 3 seconds instead of 8.
