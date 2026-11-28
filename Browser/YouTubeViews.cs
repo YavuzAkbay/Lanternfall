@@ -881,6 +881,25 @@ namespace SeleneBrowser
             timer.Start();
         }
 
+        // Like Show, but the toast stays until Release() or the next Show(): a long on-device translation must not
+        // blink away between progress updates, or the couch player looks broken while it works.
+        public void Hold(string message)
+        {
+            text.Text = message;
+            bool wasShown = Visibility == Visibility.Visible;
+            Visibility = Visibility.Visible;
+            if (!wasShown) YtFx.FadeIn(this, 180);
+            timer.Stop();
+        }
+
+        // Lets a held toast fade out again.
+        public void Release()
+        {
+            if (Visibility != Visibility.Visible) return;
+            timer.Stop();
+            timer.Start();
+        }
+
         public void Stop() { timer.Stop(); }
     }
 }

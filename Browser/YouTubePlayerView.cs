@@ -27,10 +27,13 @@ namespace SeleneBrowser
             public double Behind, WStart;   // live: seconds behind the live edge, start of the seekable (DVR) window
             public int Height;
             public string Dbg = "";
-            public string Quality = "auto", Caption = "", Audio = "", Error = "";
+            public string Quality = "auto", Caption = "", Audio = "", Error = "", CapErr = "";
             public List<int> Qualities = new List<int>();
             public List<KeyValuePair<string, string>> Captions = new List<KeyValuePair<string, string>>();
+            public Dictionary<string, string> CapUrls = new Dictionary<string, string>();   // track language -> its /cc url (for warming up the on-device translator)
             public List<KeyValuePair<string, string>> Audios = new List<KeyValuePair<string, string>>();
+            public List<string> TrSources = new List<string>();     // caption languages YouTube can auto-translate (manual tracks first)
+            public List<KeyValuePair<string, string>> Translations = new List<KeyValuePair<string, string>>();   // target code -> name
         }
 
         // State read from the page: one JSON object per poll (adds the buffered end next to window.nomad.state()).
@@ -444,6 +447,8 @@ namespace SeleneBrowser
             playToken++;
             playing = false;
             StopPlayerTimers();
+            warmKey = "";   // a still-running warm-up only fills the cache now; its completion touches no page
+            if (warmActive == 0) BergamotHost.Shutdown();   // free the engine's model memory while no video plays (a running translation finishes first, the idle timer then closes it)
             CancelCountdown();
             CloseRelated();
             picker.Close();
@@ -520,6 +525,7 @@ namespace SeleneBrowser
                 }
                 LocalServer.TrimCaches();
                 ThumbCache.Trim();
+                BergamotHost.Shutdown();
             }
             catch (Exception ex) { logger.Error(ex, "SeleneBrowser: YouTube release"); }
         }
@@ -604,6 +610,14 @@ namespace SeleneBrowser
             if (string.IsNullOrEmpty(json) || stage == Stage.Error) return;
             PState s = ParseState(json);
             if (s == null) return;
+            if (s.CapErr.Length > 0 && s.CapErr != (ps != null ? ps.CapErr : ""))
+                Toast(CaptionTranslator.Service == CaptionTranslator.DeepL
+                    ? "Could not translate the captions. Check your DeepL key in YouTube's Start menu."
+                    : CaptionTranslator.Service == CaptionTranslator.Bergamot
+                        ? "Could not translate the captions on this PC. Try again in a moment."
+                        : CaptionTranslator.GoogleBlocked
+                            ? "Google Translate is refusing this PC for now. Try again later, or switch caption translation to On-device: YouTube's Start menu."
+                            : "Could not translate the captions. Try again in a moment.");
             ps = s;
             if (s.Live && s.Dbg.Length > 0 && !s.Paused && clock.ElapsedMilliseconds - lastDbgLogAt >= 10000)
             {
@@ -669,9 +683,19 @@ namespace SeleneBrowser
                 s.Live = Jx.Bool(d, "live"); s.Behind = Jx.Dbl(d, "behind"); s.WStart = Jx.Dbl(d, "ws");
                 s.Dbg = Jx.Str(d, "dbg") ?? "";
                 s.Rate = Jx.Dbl(d, "rate"); if (s.Rate <= 0) s.Rate = 1;
-                s.Caption = Jx.Str(d, "caption"); s.Audio = Jx.Str(d, "audio"); s.Error = Jx.Str(d, "error");
+                s.Caption = Jx.Str(d, "caption"); s.Audio = Jx.Str(d, "audio"); s.Error = Jx.Str(d, "error"); s.CapErr = Jx.Str(d, "capErr");
                 foreach (object o in Jx.L(Jx.Get(d, "qualities"))) s.Qualities.Add((int)Convert.ToDouble(o, CultureInfo.InvariantCulture));
-                foreach (object o in Jx.L(Jx.Get(d, "captions"))) s.Captions.Add(new KeyValuePair<string, string>(Jx.Str(o, "lang"), Jx.Str(o, "label")));
+                List<string> autoSources = new List<string>();
+                foreach (object o in Jx.L(Jx.Get(d, "captions")))
+                {
+                    string lang = Jx.Str(o, "lang");
+                    s.Captions.Add(new KeyValuePair<string, string>(lang, Jx.Str(o, "label")));
+                    string u = Jx.Str(o, "url");
+                    if (u.Length > 0 && !s.CapUrls.ContainsKey(lang)) s.CapUrls[lang] = u;
+                    if (Jx.Bool(o, "tr") && !s.TrSources.Contains(lang) && !autoSources.Contains(lang)) (Jx.Bool(o, "auto") ? autoSources : s.TrSources).Add(lang);
+                }
+                foreach (string a in autoSources) if (!s.TrSources.Contains(a)) s.TrSources.Add(a);
+                foreach (object o in Jx.L(Jx.Get(d, "tlangs"))) s.Translations.Add(new KeyValuePair<string, string>(Jx.Str(o, "lang"), Jx.Str(o, "label")));
                 foreach (object o in Jx.L(Jx.Get(d, "audios"))) s.Audios.Add(new KeyValuePair<string, string>(Jx.Str(o, "lang"), Jx.Str(o, "label")));
                 return s;
             }
@@ -689,8 +713,10 @@ namespace SeleneBrowser
             int q;
             if (int.TryParse(NomadStore.GetPref("yt.quality", "auto"), out q) && ps.Qualities.Contains(q)) Js("setQuality(" + q + ")");
             string cap = NomadStore.GetPref("yt.caption", "");
-            foreach (KeyValuePair<string, string> c in ps.Captions)
-                if (cap.Length > 0 && c.Key == cap) { Js("setCaption(" + Jx.ToJson(cap) + ")"); ps.Caption = cap; }
+            if (cap.StartsWith(">", StringComparison.Ordinal)) ApplyTranslation(cap.Substring(1), false);
+            else
+                foreach (KeyValuePair<string, string> c in ps.Captions)
+                    if (cap.Length > 0 && c.Key == cap) { Js("setCaption(" + Jx.ToJson(cap) + ")"); ps.Caption = cap; }
             if (liveMode) return;   // live streams are never logged as watched
             VideoItem v = nowPlaying;
             double t = dispT;
@@ -818,7 +844,7 @@ namespace SeleneBrowser
             string q = ps.Quality == "auto" ? "Auto" + (ps.Height > 0 ? " (" + ps.Height + "p)" : "") : ps.Quality + "p";
             SetButton(0, "Quality: " + q);
             SetButton(1, "Speed: " + FormatRate(ps.Rate));
-            SetButton(2, "Captions: " + (ps.Caption.Length == 0 ? "Off" : LabelFor(ps.Captions, ps.Caption, ps.Caption)));
+            SetButton(2, "Captions: " + (ps.Caption.Length == 0 ? "Off" : CaptionLabel(ps.Caption)));
             SetButton(3, ps.Audios.Count > 1 ? "Audio: " + LabelFor(ps.Audios, ps.Audio, "Default") : "Audio");
             UpdatePlayerSubscribe();
             UpdateRowFocus();
@@ -1114,6 +1140,17 @@ namespace SeleneBrowser
                     string lang = c.Key;
                     l.Add(Pick(c.Value.Length > 0 ? c.Value : lang, ps.Caption == lang, delegate { SetCaption(lang); }));
                 }
+                if (ps.Caption.IndexOf('>') > 0)
+                {
+                    string key = ps.Caption;
+                    l.Add(Pick(CaptionLabel(key), true, delegate { }));
+                }
+                if (ps.TrSources.Count > 0 && ps.Translations.Count > 0)
+                {
+                    PickerPanel.Entry tr = Item("Auto-translate (" + CaptionTranslator.ServiceName(CaptionTranslator.Service) + ")", delegate { OpenTranslatePicker(); return true; });
+                    tr.Icon = 0xE8E2;   // translate
+                    l.Add(tr);
+                }
             }
             else
             {
@@ -1153,10 +1190,178 @@ namespace SeleneBrowser
 
         private void SetCaption(string lang)
         {
+            warmKey = "";   // any pending on-device warm-up no longer matches what is showing
             Js("setCaption(" + Jx.ToJson(lang) + ")");
             NomadStore.SetPref("yt.caption", lang);
             ps.Caption = lang;
             UpdateButtons();
+        }
+
+        // ---- auto-translated captions: YouTube's own machine translation of a caption track (key "<source>><target>")
+
+        private string CaptionLabel(string key)
+        {
+            int gt = key.IndexOf('>');
+            if (gt <= 0) return LabelFor(ps.Captions, key, key);
+            string tl = key.Substring(gt + 1);
+            return LabelFor(ps.Translations, tl, tl) + " (auto-translated)";
+        }
+
+        // Target languages, the likely ones first: the last one picked, the system language, English; then YouTube's order.
+        private void OpenTranslatePicker()
+        {
+            if (ps == null || ps.TrSources.Count == 0 || ps.Translations.Count == 0) return;
+            int gt = ps.Caption.IndexOf('>');
+            string current = gt > 0 ? ps.Caption.Substring(gt + 1) : "";
+            List<string> first = new List<string>();
+            foreach (string want in new[] { NomadStore.GetPref("yt.tl", ""), CultureInfo.CurrentUICulture.Name, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName, "en" })
+            {
+                if (string.IsNullOrEmpty(want)) continue;
+                foreach (KeyValuePair<string, string> t in ps.Translations)
+                    if (string.Equals(t.Key, want, StringComparison.OrdinalIgnoreCase) && !first.Contains(t.Key)) first.Add(t.Key);
+            }
+            // on-device translation only offers what this video's source language can reach (pivot through English when
+            // there is no direct model; targets without any path are hidden)
+            Func<string, string> label = null;
+            string srcNow = ps.Caption.Length > 0 && ps.TrSources.Contains(ps.Caption.Split('>')[0]) ? ps.Caption.Split('>')[0] : ps.TrSources[0];
+            if (CaptionTranslator.Service == CaptionTranslator.Bergamot)
+                label = delegate(string code)
+                {
+                    List<BergamotModels.Pair> path = BergamotModels.PathFor(BergamotModels.SourceCode(srcNow), BergamotModels.TargetCode(code));
+                    if (path.Count == 0) return null;
+                    return LabelFor(ps.Translations, code, code) + (path.Count > 1 ? "   \u00b7 via English" : "");
+                };
+            List<PickerPanel.Entry> l = new List<PickerPanel.Entry>();
+            foreach (string code in first)
+            {
+                string c = code;
+                string name = label != null ? label(c) : LabelFor(ps.Translations, c, c);
+                if (name == null) continue;
+                l.Add(Pick(name, current == c, delegate { ApplyTranslation(c, true); }));
+            }
+            foreach (KeyValuePair<string, string> t in ps.Translations)
+            {
+                if (first.Contains(t.Key)) continue;
+                string c = t.Key;
+                string name = label != null ? label(c) : (t.Value.Length > 0 ? t.Value : c);
+                if (name == null) continue;
+                l.Add(Pick(name, current == c, delegate { ApplyTranslation(c, true); }));
+            }
+            int start = 0;
+            for (int i = 0; i < l.Count; i++) if (l[i].Checked) start = i;
+            picker.Open("Auto-translate captions", l, start);
+        }
+
+        // Captions in language tl: the video's own track when it has one, else YouTube's translation of the best source
+        // (the track showing now, else a manual track, else the auto-generated one). Returns false when neither exists.
+        private bool ApplyTranslation(string tl, bool chosen)
+        {
+            if (ps == null || string.IsNullOrEmpty(tl)) return false;
+            if (chosen) NomadStore.SetPref("yt.tl", tl);
+            // the video's own track in that language (en-US for en, zh-Hans for zh-CN...): better than a translation
+            string own = null;
+            string tlBase = tl.Split('-')[0];
+            foreach (KeyValuePair<string, string> c in ps.Captions)
+            {
+                if (c.Key == tl) { own = c.Key; break; }
+                if (own == null && string.Equals(c.Key.Split('-')[0], tlBase, StringComparison.OrdinalIgnoreCase) && tlBase != "zh") own = c.Key;
+            }
+            if (own != null)
+            {
+                Js("setCaption(" + Jx.ToJson(own) + ")");
+                ps.Caption = own;
+                NomadStore.SetPref("yt.caption", ">" + tl);   // keep asking for this language on the next video
+                UpdateButtons();
+                if (chosen) Toast("This video has its own " + LabelFor(ps.Captions, own, own) + " captions");
+                return true;
+            }
+            if (ps.TrSources.Count == 0 || ps.Translations.Count == 0) return false;
+            bool offered = false;
+            foreach (KeyValuePair<string, string> t in ps.Translations) if (t.Key == tl) { offered = true; break; }
+            if (!offered) return false;
+            int gt = ps.Caption.IndexOf('>');
+            string showing = gt > 0 ? ps.Caption.Substring(0, gt) : ps.Caption;
+            string src = ps.TrSources.Contains(showing) ? showing : ps.TrSources[0];
+            string key = src + ">" + tl;
+            // on-device translation can take a while on the first video (a model downloads once, then the local engine
+            // works through the track): warm it up first - the player's own caption fetch gives up after half a minute -
+            // and only point the player at the translation once it is ready and cached. The same warm-up applies when
+            // Google is chosen but known to be refusing this PC, since the server then falls back to the engine anyway.
+            bool onDevice = CaptionTranslator.Service == CaptionTranslator.Bergamot
+                || (CaptionTranslator.Service == CaptionTranslator.Google && CaptionTranslator.GoogleBlocked && BergamotHost.Available);
+            string capUrl;
+            if (onDevice && ps.CapUrls.TryGetValue(src, out capUrl) && capUrl.Length > 0)
+            {
+                WarmBergamot(tl, capUrl, key);
+                return true;
+            }
+            Js("setCaption(" + Jx.ToJson(key) + ")");
+            ps.Caption = key;
+            NomadStore.SetPref("yt.caption", ">" + tl);
+            UpdateButtons();
+            if (chosen) Toast("Translating captions to " + LabelFor(ps.Translations, tl, tl) + "...");
+            return true;
+        }
+
+        // ---- on-device (Bergamot) translated captions: warmed up through the loopback server, shown once cached
+
+        private string warmKey = "";
+        private string warmToast = "";
+        private long warmToastAt;
+        private int warmActive;   // warm-ups in flight: while any runs, the progress toast is held on screen
+
+        // Fetches the translated VTT through the loopback server (which translates and caches it), then points the
+        // player at it - by then it is served from the cache, so the player's short fetch timeout never sees the actual
+        // translation work. While it runs, a held toast reports the model download / translation progress, so nothing
+        // ever looks broken: captions appear here the moment they are ready.
+        private void WarmBergamot(string tl, string url, string key)
+        {
+            if (warmKey == key) return;   // already warming this exact translation
+            warmKey = key;
+            warmActive++;
+            string name = LabelFor(ps.Translations, tl, tl);
+            StickyToast("Translating captions to " + name + " on this PC\u2026 (they appear here when ready)");
+            string u = LocalServer.BaseUrl + url + "?tl=" + Uri.EscapeDataString(tl);
+            Dispatcher ui = Dispatcher.FromThread(System.Threading.Thread.CurrentThread);
+            if (ui == null)   // no UI thread to come back to: fall back to the plain flow (may hit the player's timeout)
+            {
+                warmActive = Math.Max(0, warmActive - 1);
+                warmKey = "";
+                Js("setCaption(" + Jx.ToJson(key) + ")");
+                ps.Caption = key;
+                UpdateButtons();
+                return;
+            }
+            Task.Run(delegate
+            {
+                string err = "";
+                try { Http.Get(u, 900000); }
+                catch (Exception e) { err = Http.Friendly(e); }
+                ui.BeginInvoke(new Action(delegate
+                {
+                    warmActive = Math.Max(0, warmActive - 1);
+                    bool ours = warmKey == key;
+                    if (ours) warmKey = "";
+                    if (warmActive == 0) ReleaseToast();
+                    if (!ours || ps == null) return;   // superseded / captions changed / player left
+                    if (err.Length > 0) { Toast("Could not translate the captions on this PC: " + err); return; }
+                    Js("setCaption(" + Jx.ToJson(key) + ")");
+                    ps.Caption = key;
+                    UpdateButtons();
+                    Toast("Captions: " + name + " (auto-translated)");
+                }));
+            });
+        }
+
+        // progress texts from the on-device translator (model download, translation), throttled so the toast updates
+        // calmly
+        private void OnBergamotStatus(string msg)
+        {
+            long now = clock.ElapsedMilliseconds;
+            if (now - warmToastAt < 800 || (msg == warmToast && now - warmToastAt < 2500)) return;
+            warmToast = msg;
+            warmToastAt = now;
+            if (warmActive > 0) StickyToast(msg); else Toast(msg);
         }
 
         private void SetAudio(string lang)
@@ -1172,6 +1377,17 @@ namespace SeleneBrowser
             if (ps.Caption.Length > 0) { SetCaption(""); Toast("Captions off"); return; }
             if (ps.Captions.Count == 0) { Toast("No captions for this video."); return; }
             string want = NomadStore.GetPref("yt.caption", ""), lang = ps.Captions[0].Key;
+            if (want.StartsWith(">", StringComparison.Ordinal))
+            {
+                if (ApplyTranslation(want.Substring(1), false))
+                {
+                    // on-device translation shows its own toast while it works (ps.Caption is only set once it is done)
+                    if (ps.Caption.IndexOf('>') >= 0 || CaptionTranslator.Service != CaptionTranslator.Bergamot)
+                        Toast("Captions: " + CaptionLabel(ps.Caption));
+                    return;
+                }
+                want = "";
+            }
             foreach (KeyValuePair<string, string> c in ps.Captions)
             {
                 if (want.Length > 0 && c.Key == want) { lang = c.Key; break; }

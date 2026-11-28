@@ -19,8 +19,9 @@ namespace SeleneBrowser
 {
     public static class LocalServer
     {
+        private static readonly Playnite.SDK.ILogger logger = Playnite.SDK.LogManager.GetLogger();
         // Kind: "" = plain stream/caption token, "pl" = HLS playlist (rewritten on the way through), "seg" = HLS media segment/key
-        class TokenEntry { public string Url; public bool IsCaption; public string Vtt; public string Kind = ""; public string Ua; public string VideoId; public int Itag; }
+        class TokenEntry { public string Url; public bool IsCaption; public string Vtt; public string Lang; public Dictionary<string, string> TlVtt; public Dictionary<string, DateTime> TlFail;public string Kind = ""; public string Ua; public string VideoId; public int Itag; }
         class CacheEntry { public StreamInfo Info; public DateTime At; public List<string> Tokens = new List<string>(); }
         class Req
         {
@@ -97,13 +98,13 @@ namespace SeleneBrowser
             return sb.ToString();
         }
 
-        static string AddToken(string url, bool caption, CacheEntry ce)
+        static string AddToken(string url, bool caption, CacheEntry ce, string lang)
         {
             string t = NewToken();
             lock (lk)
             {
                 TokenEntry e = new TokenEntry();
-                e.Url = url; e.IsCaption = caption;
+                e.Url = url; e.IsCaption = caption; e.Lang = lang;
                 tokens[t] = e;
                 if (ce != null) ce.Tokens.Add(t);
             }
@@ -113,7 +114,7 @@ namespace SeleneBrowser
         // Token for one live segment format (served as /lseg/<token>?sq=N). Remembers video + itag so the url can be refreshed.
         static string AddLiveToken(StreamFormat f, string videoId, CacheEntry ce)
         {
-            string t = AddToken(f.Url, false, ce);
+            string t = AddToken(f.Url, false, ce, null);
             lock (lk)
             {
                 TokenEntry e = tokens[t];
@@ -203,12 +204,12 @@ namespace SeleneBrowser
         {
             CacheEntry ce = new CacheEntry();
             ce.Info = si; ce.At = DateTime.UtcNow;
-            foreach (StreamFormat f in si.Video) f.Token = AddToken(f.Url, false, ce);
-            foreach (StreamFormat f in si.Audio) f.Token = AddToken(f.Url, false, ce);
-            foreach (StreamFormat f in si.Muxed) f.Token = AddToken(f.Url, false, ce);
+            foreach (StreamFormat f in si.Video) f.Token = AddToken(f.Url, false, ce, null);
+            foreach (StreamFormat f in si.Audio) f.Token = AddToken(f.Url, false, ce, null);
+            foreach (StreamFormat f in si.Muxed) f.Token = AddToken(f.Url, false, ce, null);
             foreach (StreamFormat f in si.LiveVideo) f.Token = AddLiveToken(f, si.VideoId, ce);
             if (si.LiveAudio != null) si.LiveAudio.Token = AddLiveToken(si.LiveAudio, si.VideoId, ce);
-            foreach (CaptionTrack c in si.Captions) c.Token = AddToken(c.Url, true, ce);
+            foreach (CaptionTrack c in si.Captions) c.Token = AddToken(c.Url, true, ce, c.Lang);
             if (si.IsLive && si.HlsUrl.Length > 0) si.HlsToken = HlsToken(si.HlsUrl, "pl");
             lock (lk)
             {
@@ -483,12 +484,40 @@ namespace SeleneBrowser
                 TokenEntry te;
                 lock (lk) tokens.TryGetValue(t, out te);
                 if (te == null || !te.IsCaption) { SendText(ns, 404, "text/plain", "Unknown caption", head, keep); return keep; }
+                string tl = r.Q["tl"] ?? "";
+                if (tl.Length > 0 && !CaptionTranslator.IsTarget(tl)) { SendText(ns, 400, "text/plain", "Unknown language", head, keep); return keep; }
                 try
                 {
                     if (te.Vtt == null) te.Vtt = YouTubeApi.FetchCaptionVtt(te.Url);
-                    SendText(ns, 200, "text/vtt; charset=utf-8", te.Vtt, head, keep);
+                    string vtt = te.Vtt;
+                    if (tl.Length > 0)
+                    {
+                        // our own translation of this track (CaptionTranslator), cached per language and service
+                        string ck = CaptionTranslator.Service + "|" + tl, done;
+                        DateTime failedAt;
+                        lock (lk)
+                        {
+                            if (te.TlVtt == null) { te.TlVtt = new Dictionary<string, string>(); te.TlFail = new Dictionary<string, DateTime>(); }
+                            te.TlVtt.TryGetValue(ck, out done);
+                            // a failure is answered again at once for a minute: the player's retries must not reach the service
+                            if (done == null && te.TlFail.TryGetValue(ck, out failedAt) && (DateTime.UtcNow - failedAt).TotalSeconds < 60)
+                            { SendText(ns, 503, "text/plain", "Translation failed a moment ago.", head, keep); return keep; }
+                        }
+                        if (done == null)
+                        {
+                            try { done = CaptionTranslator.TranslateVtt(vtt, tl, te.Lang); }
+                            catch { lock (lk) te.TlFail[ck] = DateTime.UtcNow; throw; }
+                            lock (lk) te.TlVtt[ck] = done;
+                        }
+                        vtt = done;
+                    }
+                    SendText(ns, 200, "text/vtt; charset=utf-8", vtt, head, keep);
                 }
-                catch (Exception e) { SendText(ns, 502, "text/plain", Http.Friendly(e), head, keep); }
+                catch (Exception e)
+                {
+                    if (tl.Length > 0) logger.Warn("SeleneBrowser: caption translation to " + tl + " failed: " + e.Message);
+                    SendText(ns, 502, "text/plain", Http.Friendly(e), head, keep);
+                }
                 return keep;
             }
             if (p == "/api/sponsor")
@@ -505,6 +534,11 @@ namespace SeleneBrowser
                 SendText(ns, 200, "application/json", Jx.ToJson(arr), head, keep);
                 return keep;
             }
+            // on-device (Bergamot) translation: the hidden engine page, the vendored worker and the downloaded models.
+            // Everything same-origin, nothing ever forwarded anywhere.
+            if (p == "/bergamot/host.html") { SendText(ns, 200, "text/html; charset=utf-8", BergamotHost.HostPage(), head, keep); return keep; }
+            if (p.StartsWith("/bergamot/worker/", StringComparison.Ordinal)) return BergamotEngineFile(ns, p.Substring(17), head, keep);
+            if (p.StartsWith("/bergamot/model/", StringComparison.Ordinal)) return BergamotModelFile(ns, p.Substring(16), head, keep);
             if (p == "/health") { SendText(ns, 200, "text/plain", "ok", head, keep); return keep; }
             SendText(ns, 404, "text/plain", "Not found", head, keep);
             return keep;
@@ -523,6 +557,7 @@ namespace SeleneBrowser
             cfg["error"] = ""; cfg["title"] = ""; cfg["duration"] = 0;
             List<Dictionary<string, object>> caps = new List<Dictionary<string, object>>();
             List<Dictionary<string, object>> auds = new List<Dictionary<string, object>>();
+            List<Dictionary<string, object>> tls = new List<Dictionary<string, object>>();
             bool live = false, seg = false;
             Result<StreamInfo> sr = GetCached(id, false);
             if (!sr.Ok) cfg["error"] = sr.Error;
@@ -569,7 +604,15 @@ namespace SeleneBrowser
                 {
                     Dictionary<string, object> d = new Dictionary<string, object>();
                     d["lang"] = c.Lang; d["label"] = c.Label; d["url"] = "/cc/" + c.Token + ".vtt";
+                    d["auto"] = c.IsAuto; d["tr"] = true;   // any track can be translated (CaptionTranslator)
                     caps.Add(d);
+                }
+                if (caps.Count > 0)
+                    foreach (KeyValuePair<string, string> t in CaptionTranslator.Languages())
+                {
+                    Dictionary<string, object> d = new Dictionary<string, object>();
+                    d["lang"] = t.Key; d["label"] = t.Value;
+                    tls.Add(d);
                 }
                 HashSet<string> seen = new HashSet<string>();
                 bool anyDef = false;
@@ -585,7 +628,7 @@ namespace SeleneBrowser
                     auds.Add(d);
                 }
             }
-            cfg["captions"] = caps; cfg["audios"] = auds;
+            cfg["captions"] = caps; cfg["audios"] = auds; cfg["tlangs"] = tls;
             SendText(ns, 200, "text/html; charset=utf-8", PlayerPage.Build(Jx.ToJson(cfg), seg ? "seg" : (live ? "hls" : "dash")), head, keep);
             return keep;
         }
@@ -816,6 +859,72 @@ namespace SeleneBrowser
             ns.Write(hb, 0, hb.Length);
             if (!head && b.Length > 0) ns.Write(b, 0, b.Length);
             ns.Flush();
+        }
+
+        static void SendBytes(Stream ns, int code, string contentType, byte[] b, bool head, bool keep)
+        {
+            StringBuilder h = new StringBuilder();
+            h.Append("HTTP/1.1 ").Append(code).Append(' ').Append(StatusText(code)).Append("\r\n");
+            h.Append("Content-Type: ").Append(contentType).Append("\r\n");
+            h.Append("Content-Length: ").Append(b != null ? b.Length : 0).Append("\r\n");
+            h.Append("Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n");
+            h.Append(keep ? "Connection: keep-alive\r\n" : "Connection: close\r\n");
+            h.Append("\r\n");
+            byte[] hb = Encoding.ASCII.GetBytes(h.ToString());
+            ns.Write(hb, 0, hb.Length);
+            if (!head && b != null && b.Length > 0) ns.Write(b, 0, b.Length);
+            ns.Flush();
+        }
+
+        // the vendored Bergamot engine files (beside the DLL, copied by build.ps1): the RPC worker, the emscripten glue
+        // and the wasm binary. The .wasm must come as application/wasm or instantiateStreaming refuses it.
+        static bool BergamotEngineFile(NetworkStream ns, string name, bool head, bool keep)
+        {
+            string type;
+            if (name == "translator-worker.js" || name == "bergamot-translator-worker.js") type = "text/javascript; charset=utf-8";
+            else if (name == "bergamot-translator-worker.wasm") type = "application/wasm";
+            else type = null;
+            if (type == null) { SendText(ns, 404, "text/plain", "Not found", head, keep); return keep; }
+            try
+            {
+                string f = Path.Combine(BergamotHost.EngineDir, name);
+                if (!File.Exists(f)) { SendText(ns, 404, "text/plain", "Engine file missing", head, keep); return keep; }
+                SendBytes(ns, 200, type, File.ReadAllBytes(f), head, keep);
+            }
+            catch (Exception e) { SendText(ns, 500, "text/plain", e.Message, head, keep); }
+            return keep;
+        }
+
+        // one model file of one known pair, from the downloaded models folder; only catalogued names are served, so the
+        // path can never wander. manifest.json is generated from the catalog (the engine page reads it before fetching).
+        static bool BergamotModelFile(NetworkStream ns, string rest, bool head, bool keep)
+        {
+            int slash = rest.IndexOf('/');
+            string folder = slash > 0 ? rest.Substring(0, slash) : "", file = slash > 0 ? rest.Substring(slash + 1) : "";
+            BergamotModels.Pair pair = BergamotModels.Get(folder);
+            if (pair == null || file.Length == 0 || file.IndexOf('/') >= 0 || file.IndexOf("..", StringComparison.Ordinal) >= 0)
+            { SendText(ns, 404, "text/plain", "Unknown model", head, keep); return keep; }
+            try
+            {
+                if (file == "manifest.json")
+                {
+                    string[] files = BergamotModels.FileNames(pair);
+                    Dictionary<string, object> man = new Dictionary<string, object>();
+                    man["model"] = files[0]; man["lex"] = files[1];
+                    List<object> vocabs = new List<object>();
+                    for (int i = 2; i < files.Length; i++) vocabs.Add(files[i]);
+                    man["vocabs"] = vocabs;
+                    SendText(ns, 200, "application/json", Jx.ToJson(man), head, keep);
+                    return keep;
+                }
+                string[] known = BergamotModels.FileNames(pair);
+                if (Array.IndexOf(known, file) < 0) { SendText(ns, 404, "text/plain", "Unknown model file", head, keep); return keep; }
+                string f = Path.Combine(BergamotModels.Dir(pair), file);
+                if (!File.Exists(f)) { SendText(ns, 404, "text/plain", "Model not downloaded yet", head, keep); return keep; }
+                SendBytes(ns, 200, "application/octet-stream", File.ReadAllBytes(f), head, keep);
+            }
+            catch (Exception e) { SendText(ns, 500, "text/plain", e.Message, head, keep); }
+            return keep;
         }
 
         static bool Proxy(NetworkStream ns, Req r, string token, bool head, bool keep)

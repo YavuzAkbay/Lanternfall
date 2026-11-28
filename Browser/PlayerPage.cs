@@ -335,18 +335,33 @@ var CFG = /*NOMAD_CFG*/;
       if (!player) return;
       try { player.selectAudioLanguage(lang); } catch (e) {}
     },
-    setCaption: function(lang){
+    // key: a track's language ('en'), or '<source>><target>' ('en>pl') for YouTube's auto-translation of that track
+    setCaption: function(key){
       if (!player) return;
-      if (!lang) { S.caption = ''; try { player.setTextTrackVisibility(false); } catch (e) {} return; }
-      var c = null;
-      for (var i = 0; i < (CFG.captions || []).length; i++) if (CFG.captions[i].lang === lang) { c = CFG.captions[i]; break; }
+      if (!key) { S.caption = ''; try { player.setTextTrackVisibility(false); } catch (e) {} return; }
+      var gt = key.indexOf('>'), src = gt > 0 ? key.substring(0, gt) : key, tl = gt > 0 ? key.substring(gt + 1) : '';
+      var c = null, caps = CFG.captions || [];
+      for (var i = 0; i < caps.length; i++) if (caps[i].lang === src && (!tl || caps[i].tr)) { c = caps[i]; break; }
       if (!c) return;
-      S.caption = lang;
-      function show(){
-        try { player.selectTextLanguage(lang); player.setTextTrackVisibility(true); } catch (e) {}
+      var url = c.url, label = c.label, lang = src;
+      if (tl) {
+        var tn = tl;
+        for (var j = 0; j < (CFG.tlangs || []).length; j++) if (CFG.tlangs[j].lang === tl) { tn = CFG.tlangs[j].label; break; }
+        url += '?tl=' + encodeURIComponent(tl); label = tn + ' (auto-translated)'; lang = tl;
       }
-      if (S.loaded[lang]) { show(); return; }
-      player.addTextTrackAsync(location.origin + c.url, lang, 'subtitles', 'text/vtt', '', c.label).then(function(){ S.loaded[lang] = 1; show(); }).catch(function(){ S.caption = ''; });
+      S.caption = key;
+      function show(){
+        if (S.caption !== key) return;   // another choice came in while this one loaded
+        try {
+          var tr = S.loaded[key];
+          if (tr && tr !== 1) player.selectTextTrack(tr); else player.selectTextLanguage(lang);
+          player.setTextTrackVisibility(true);
+        } catch (e) {}
+      }
+      if (S.loaded[key]) { show(); return; }
+      player.addTextTrackAsync(location.origin + url, lang, 'subtitles', 'text/vtt', '', label)
+        .then(function(t){ S.loaded[key] = t || 1; show(); })
+        .catch(function(){ if (S.caption === key) { S.caption = ''; if (tl) S.capErr = key; } });
     },
     state: function(){
       if (CFG.seg) return segState();
@@ -357,7 +372,8 @@ var CFG = /*NOMAD_CFG*/;
       return JSON.stringify({
         t: video.currentTime || 0, d: d, paused: video.paused, buffering: !!S.buffering && !video.paused || (S.buffering && !S.ready),
         ended: video.ended, quality: q, height: a ? a.height : 0, qualities: S.allHeights || heights(),
-        captions: (CFG.captions || []).map(function(c){ return { lang: c.lang, label: c.label }; }), caption: S.caption,
+        captions: (CFG.captions || []).map(function(c){ return { lang: c.lang, label: c.label, tr: !!c.tr, auto: !!c.auto, url: c.url || '' }; }), caption: S.caption,
+        tlangs: CFG.tlangs || [], capErr: S.capErr || '',
         audios: (CFG.audios || []).map(function(c){ return { lang: c.lang, label: c.label }; }), audio: curLang(),
         rate: S.rate, error: S.err, skipped: S.skipped, ready: S.ready,
         dbg: 'rs=' + video.readyState + ' ns=' + video.networkState + ' buf=' + (video.buffered.length ? video.buffered.start(0).toFixed(1) + '-' + video.buffered.end(video.buffered.length - 1).toFixed(1) : 'none')

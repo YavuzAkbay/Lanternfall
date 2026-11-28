@@ -113,6 +113,7 @@ namespace SeleneBrowser
         {
             Focusable = false;
             InitRemote();
+            BergamotModels.Status += OnBergamotStatus;   // on-device translation progress (download / translation)
             ProfileScope.Refresh();
             knownProfileId = ProfileScope.CurrentId;
             scroller = new SmoothScroller(gridScroll);
@@ -124,6 +125,7 @@ namespace SeleneBrowser
             Action themeChanged = delegate { CardInfo.Refresh(); };
             Unloaded += delegate
             {
+                BergamotModels.Status -= OnBergamotStatus;
                 Theme.Changed -= themeChanged;
                 Presence.Leave("youtube");
                 browseRestChip.Stop(); playerRestChip.Stop();
@@ -530,9 +532,85 @@ namespace SeleneBrowser
             if (current.Header != null && current.Header.Id.Length > 0) l.Add(SubscribeEntry(current.Header.Id, current.Header.Name, current.Header.Thumbnail));
             l.Add(Item("Refresh", 0xE5D5, delegate { ReloadCurrent(); return true; }));
             l.Add(Item("Phone link", 0xE32C, delegate { OpenLinkCard(); return true; }));
+            l.Add(Item("Caption translation: " + CaptionTranslator.ServiceName(CaptionTranslator.Service), 0xE8E2, delegate { OpenTranslationMenu(); return true; }));   // translate
             l.Add(Item("Clear watch history", 0xE872, delegate { ClearNomadHistory(); return true; }));
             l.Add(Item("Close YouTube", 0xE5CD, delegate { return false; }));
             OpenMenu("YouTube", l);
+        }
+
+        // Which service makes auto-translated captions (Captions > Auto-translate in the player). The caption text of a video
+        // is sent to it only when a translation is picked there.
+        private void OpenTranslationMenu()
+        {
+            string s = CaptionTranslator.Service;
+            bool hasKey = CaptionTranslator.DeepLKey.Length > 0;
+            bool hasEngine = BergamotHost.Available;
+            List<PickerPanel.Entry> l = new List<PickerPanel.Entry>();
+            PickerPanel.Entry g = Item("Google Translate (free, no setup)", delegate
+            {
+                CaptionTranslator.Service = CaptionTranslator.Google;
+                Toast("Captions are translated with Google Translate");
+                ApplyServiceChanged();
+                return true;
+            });
+            g.Checked = s == CaptionTranslator.Google;
+            l.Add(g);
+            PickerPanel.Entry d = Item(hasKey ? "DeepL (your API key)" : "DeepL (needs a free API key)", delegate
+            {
+                if (!hasKey) { AskDeepLKey(); return true; }
+                CaptionTranslator.Service = CaptionTranslator.DeepL;
+                Toast("Captions are translated with DeepL");
+                ApplyServiceChanged();
+                return true;
+            });
+            d.Checked = s == CaptionTranslator.DeepL;
+            l.Add(d);
+            if (hasKey) l.Add(Item("Change DeepL key", delegate { AskDeepLKey(); return true; }));
+            PickerPanel.Entry b = Item(hasEngine ? "On-device (Bergamot, no setup)" : "On-device (Bergamot) \u2014 engine missing", delegate
+            {
+                if (!hasEngine) { Toast("The Bergamot engine files are missing from the installation."); return true; }
+                CaptionTranslator.Service = CaptionTranslator.Bergamot;
+                Toast("Captions are translated on this PC \u2014 nothing is sent anywhere");
+                ApplyServiceChanged();
+                return true;
+            });
+            b.Checked = s == CaptionTranslator.Bergamot;
+            l.Add(b);
+            PickerPanel.Entry off = Item("Off", delegate { CaptionTranslator.Service = CaptionTranslator.Off; Toast("Caption translation is off"); return true; });
+            off.Checked = s == CaptionTranslator.Off;
+            l.Add(off);
+            int start = 0;
+            for (int i = 0; i < l.Count; i++) if (l[i].Checked) start = i;
+            menu.Open("Caption translation", l, start);
+            UpdateHints();
+        }
+
+        // A service switch takes effect at once: when a video is open and a translated language is wanted (the ">tl"
+        // preference, including one that just failed with the previous service), it is retried here with the new
+        // service - no need to leave the video and come back.
+        private void ApplyServiceChanged()
+        {
+            if (!playing || ps == null) return;
+            string want = NomadStore.GetPref("yt.caption", "");
+            if (!want.StartsWith(">", StringComparison.Ordinal)) return;
+            warmKey = "";
+            ApplyTranslation(want.Substring(1), false);
+        }
+
+        // The key comes from deepl.com (account > API keys; the free plan allows 500,000 characters a month). The phone
+        // keyboard works here, so it can be pasted on a phone. An empty answer removes the key.
+        private void AskDeepLKey()
+        {
+            keyboard.Open("DeepL API key", CaptionTranslator.DeepLKey, delegate(string text)
+            {
+                string k = (text ?? "").Trim();
+                CaptionTranslator.DeepLKey = k;
+                CaptionTranslator.Service = k.Length > 0 ? CaptionTranslator.DeepL : CaptionTranslator.Google;
+                Toast(k.Length > 0 ? "Captions are translated with DeepL" : "DeepL key removed");
+                if (k.Length > 0) ApplyServiceChanged();
+                UpdateHints();
+            }, delegate { UpdateHints(); }, null);
+            UpdateHints();
         }
 
         private List<PickerPanel.Entry> VideoEntries(VideoItem v)
@@ -1603,6 +1681,19 @@ namespace SeleneBrowser
         private void Toast(string message)
         {
             if (playing) playerToast.Show(message); else toast.Show(message);
+        }
+
+        // Progress during a long on-device translation: stays up (updated in place) until the work ends, instead of
+        // blinking away between updates.
+        private void StickyToast(string message)
+        {
+            if (playing) playerToast.Hold(message); else toast.Hold(message);
+        }
+
+        private void ReleaseToast()
+        {
+            playerToast.Release();
+            toast.Release();
         }
 
         private void SetHints(string h)

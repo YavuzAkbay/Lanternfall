@@ -1287,7 +1287,8 @@ namespace SeleneBrowser
             });
         }
 
-        /// <summary>Fetch a caption track as WebVTT (server side use).</summary>
+        /// <summary>Fetch a caption track as WebVTT (server side use). (YouTube's own &amp;tlang= translation answers HTTP 429
+        /// to our clients, so translations are made by CaptionTranslator from this original.)</summary>
         public static string FetchCaptionVtt(string baseUrl)
         {
             string u = baseUrl;

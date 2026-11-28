@@ -62,7 +62,7 @@ namespace SeleneBrowser
         public string Label { get; set; }
         public string Url { get; set; }       // upstream URL (server side only)
         public bool IsAuto { get; set; }
-        public string Token { get; set; }     // LocalServer token -> /cc/<token>.vtt
+        public string Token { get; set; }     // LocalServer token -> /cc/<token>.vtt (?tl=xx for our translation)
         public CaptionTrack() { Lang = ""; Label = ""; Url = ""; Token = ""; }
     }
 
