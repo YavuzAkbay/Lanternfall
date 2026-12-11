@@ -2,9 +2,10 @@
 
 Selene (theme) and Selene Core (add-on) share one version number and are released together.
 
-## Unreleased
+## 1.5.15-4 - 2026-12-11 (Lanternfall Core 1.5.15; Lanternfall Browser 0.8.4)
 
 - The YouTube Home tab loads from YouTube again. YouTube retired its Trending page (the old feed now answers HTTP 400), so the tab had quietly fallen back to a public Invidious server. It now reads YouTube's own live shelf the same way Invidious does, with the Invidious and search fallbacks still behind it.
+- The idle screen is calmer. Left alone, it now rests on your wallpaper (or the theme's backdrop still) with just the clock and date, instead of cycling through game artwork.
 
 ## 1.5.15-3 - 2026-11-28 (Lanternfall Core 1.5.15; Lanternfall Browser 0.8.3)
 
