@@ -1,36 +1,24 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
-using Playnite.SDK.Models;
 
 namespace Selene
 {
-    // Left alone for a while (the Idle screen setting), Selene dims and drifts through your games: each one's art, slowly
-    // zooming, crossfading to the next every few seconds, with its logo (or name) and a line about it at the bottom left,
-    // the clock and date at the bottom right; now and then one of your own screenshots instead. Anywhere in Selene (the
-    // home, Collection, menus, settings...), never over a running or starting game, a playing clip, or when Playnite isn't
-    // in front. Any button wakes it, and that press does nothing else.
+    // Left alone for a while (the Idle screen setting), Selene dims into standby: the wallpaper behind it (or the theme's
+    // backdrop still when no wallpaper is set) fills the screen with the clock and date at the bottom right, and nothing
+    // else. Anywhere in Selene (the home, Collection, menus, settings...), never over a running or starting game, a playing
+    // clip, or when Playnite isn't in front. Any button wakes it, and that press does nothing else.
     public static class IdleScreen
     {
-        private class Slide { public string Picture, Logo, Title, Status; public List<string[]> Figures = new List<string[]>(); }   // Figures: label, value
-
         private static DateTime lastTouch = DateTime.Now;
-        private static DispatcherTimer watch, turn, tick;
+        private static DispatcherTimer watch, tick;
         private static Grid layer;
-        private static Image front, back;
-        private static Grid captionA, captionB;
         private static TextBlock clock, date;
-        private static List<Slide> slides = new List<Slide>();
-        private static int at;
-        private static readonly Random random = new Random();
         public static bool Showing { get; private set; }
-        private static bool devPretend;
 
         public static void Install()
         {
@@ -65,94 +53,51 @@ namespace Selene
                 var host = HomeNav.FindByName(main, "PART_MainHost") as Grid;
                 if (host == null) return;
                 if (pretend) try { File.Delete(dev); } catch { }
-                devPretend = pretend;
                 Show(host);
             }
             catch (Exception ex) { HomeNav.Log("idle: " + ex.Message); }
         }
 
-        // what the idle screen goes through: the games with art (shuffled), a recent screenshot of your own every fourth turn
-        private static List<Slide> Gather()
+        // the picture to rest on: the wallpaper behind Selene now, or the theme's backdrop still when none is set
+        private static string Backdrop()
         {
-            var api = HomeNav.Api;
-            var list = new List<Slide>();
-            if (api != null)
-            {
-                // shuffled first, then each game's picture is looked up (a disk probe) only until 40 are found, not for the whole library
-                int picked = 0;
-                foreach (var g in api.Database.Games.OrderBy(x => random.Next()).ToList())
-                {
-                    if (picked >= 40) break;
-                    var picture = GameFacts.BackgroundPath(g);
-                    if (picture == null) continue;
-                    picked++;
-                    var logo = Path.Combine(api.Paths.ConfigurationPath, "ExtraMetadata", "games", g.Id.ToString(), "logo.png");
-                    var secs = GameFacts.Seconds(g);
-                    var last = GameFacts.LastPlayed(g);
-                    var slide = new Slide { Picture = picture, Logo = File.Exists(logo) ? logo : null, Title = g.Name, Status = g.IsInstalled ? "Installed" : "Not installed" };
-                    if (secs > 0) slide.Figures.Add(new[] { "PLAYTIME", GameFacts.Hours(secs) });
-                    if (last.HasValue) slide.Figures.Add(new[] { "LAST PLAYED", GameFacts.Ago(last) });
-                    if (slide.Figures.Count == 0) slide.Figures.Add(new[] { "PLAYTIME", "Not played yet" });
-                    list.Add(slide);
-                }
-            }
-            // your own screenshots: with the game's logo too, when it's one of yours (a capture only knows the game's name)
-            var shots = CapturesScreen.Known.Where(c => !c.IsVideo && File.Exists(c.Path)).OrderByDescending(c => c.When).Take(8).ToList();
-            for (int i = 0, k = 3; i < shots.Count && k <= list.Count; i++, k += 4)
-            {
-                string shotLogo = null;
-                var game = api != null ? api.Database.Games.FirstOrDefault(g => string.Equals(g.Name, shots[i].Game, StringComparison.OrdinalIgnoreCase)) : null;
-                if (game != null) { var lp = Path.Combine(api.Paths.ConfigurationPath, "ExtraMetadata", "games", game.Id.ToString(), "logo.png"); if (File.Exists(lp)) shotLogo = lp; }
-                list.Insert(k, new Slide { Picture = shots[i].Path, Logo = shotLogo, Title = shots[i].Game, Status = "Your screenshot", Figures = { new[] { "TAKEN", GameFacts.Date(shots[i].When, "MMMM d, yyyy") } } });
-            }
-            // (the developer switch: a screenshot first, to see its words without waiting for the fourth turn)
-            if (devPretend) { int first = list.FindIndex(x => x.Status == "Your screenshot"); if (first > 0) { var sh = list[first]; list.RemoveAt(first); list.Insert(0, sh); } }
-            if (list.Count == 0)
-            {
-                var w = Wallpapers.Current;
-                if (!string.IsNullOrEmpty(w)) list.Add(new Slide { Picture = w, Title = "" });
-            }
-            return list;
+            var w = Wallpapers.Current;
+            if (!string.IsNullOrEmpty(w)) return w;
+            var p = Profiles.Active;
+            var theme = p != null && !string.IsNullOrEmpty(p.Theme) ? p.Theme : ThemePalettes.DefaultId;
+            return DefaultBackdrop.FileForTheme(theme);
         }
 
         private static void Show(Grid host)
         {
-            slides = Gather();
-            if (slides.Count == 0) return;
             Showing = true;
-            HomeNav.Log("idle: screen up (" + slides.Count + " pictures)");
+            HomeNav.Log("idle: screen up");
             layer = new Grid { Background = Brushes.Black, Opacity = 0, IsHitTestVisible = false };
             Grid.SetRowSpan(layer, 99);
             Grid.SetColumnSpan(layer, 99);
             Panel.SetZIndex(layer, 9000);
-            back = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
-            front = new Image { Stretch = Stretch.UniformToFill, Opacity = 0, RenderTransformOrigin = new Point(0.5, 0.5) };
-            foreach (var img in new[] { back, front }) { RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.LowQuality); img.CacheMode = new BitmapCache(1.0); layer.Children.Add(img); }
-            // a dim over all of it, deeper along the bottom where the words are (everything over the pictures sits above their
-            // z-order: the pictures are swapped between 1 and 2, and the words at 0 slipped under them)
+            var file = Backdrop();
+            var pic = string.IsNullOrEmpty(file) ? null : Wallpapers.Load(file, 1920);
+            if (pic != null)
+            {
+                var image = new Image { Source = pic, Stretch = Stretch.UniformToFill };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.LowQuality);
+                image.CacheMode = new BitmapCache(1.0);
+                layer.Children.Add(image);
+            }
+            // a dim over it all, deeper along the bottom where the clock sits (everything is added in paint order)
             var dim = new Border { Background = new SolidColorBrush(Color.FromArgb(0x5C, 0, 0, 0)) };
-            Panel.SetZIndex(dim, 10);
             layer.Children.Add(dim);
             var bottomShade = new Border { VerticalAlignment = VerticalAlignment.Bottom, Height = 420, Background = new LinearGradientBrush(new GradientStopCollection { new GradientStop(Color.FromArgb(0, 0, 0, 0), 0), new GradientStop(Color.FromArgb(0xB8, 0, 0, 0), 1) }, 90) };
-            Panel.SetZIndex(bottomShade, 11);
             layer.Children.Add(bottomShade);
-            captionA = new Grid { Opacity = 0 }; captionB = new Grid { Opacity = 0 };
-            Panel.SetZIndex(captionA, 12); Panel.SetZIndex(captionB, 12);
-            layer.Children.Add(captionA); layer.Children.Add(captionB);
             var right = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 80, 64) };
             clock = new TextBlock { FontSize = 64, FontFamily = Ui.Display, FontWeight = FontWeights.Light, Foreground = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)), HorizontalAlignment = HorizontalAlignment.Right };
             date = new TextBlock { FontSize = 20, FontFamily = Ui.Body, Foreground = new SolidColorBrush(Color.FromArgb(0xA6, 0xFF, 0xFF, 0xFF)), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 2, 2, 0) };
             right.Children.Add(clock); right.Children.Add(date);
-            Panel.SetZIndex(right, 13);
             layer.Children.Add(right);
             host.Children.Add(layer);
-            at = -1;
             Tick();
-            Next();
             layer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(1600)) { EasingFunction = Ui.Out() });
-            turn = new DispatcherTimer { Interval = TimeSpan.FromSeconds(12) };
-            turn.Tick += (s, e) => Next();
-            turn.Start();
             tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
             tick.Tick += (s, e) => Tick();
             tick.Start();
@@ -165,62 +110,13 @@ namespace Selene
             date.Text = GameFacts.Date(DateTime.Now, "dddd, MMMM d");
         }
 
-        // the next picture fades in over the last, drifting a little larger as it shows; its words come with it
-        private static void Next()
-        {
-            if (!Showing || slides.Count == 0) return;
-            at = (at + 1) % slides.Count;
-            var slide = slides[at];
-            var pic = Wallpapers.Load(slide.Picture, 1920);
-            if (pic == null) { if (slides.Count > 1) { slides.RemoveAt(at); at--; Next(); } return; }
-            var old = front; front = back; back = old;
-            Panel.SetZIndex(front, 2); Panel.SetZIndex(back, 1);
-            front.Source = pic;
-            var zoom = new ScaleTransform(1.0, 1.0);
-            front.RenderTransform = zoom;
-            var slow = TimeSpan.FromSeconds(14);
-            zoom.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, 1.08, slow));
-            zoom.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 1.08, slow));
-            front.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(1800)));
-            back.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(1800)));
-            // the words: logo or name, a line under it, rising in as the old ones fade
-            var oldCap = captionA; captionA = captionB; captionB = oldCap;
-            captionA.Children.Clear();
-            var words = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(80, 0, 0, 64), RenderTransform = new TranslateTransform(0, 14) };
-            ImageSource logo = slide.Logo != null ? Wallpapers.Load(slide.Logo, 600) : null;
-            if (logo != null) words.Children.Add(new Image { Source = logo, MaxWidth = 520, MaxHeight = 170, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, Effect = new System.Windows.Media.Effects.DropShadowEffect { ShadowDepth = 0, BlurRadius = 16, Opacity = 0.6, Color = Colors.Black } });
-            else if (!string.IsNullOrEmpty(slide.Title)) words.Children.Add(new TextBlock { Text = slide.Title, FontSize = 46, FontFamily = Ui.Display, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, MaxWidth = 900, TextTrimming = TextTrimming.CharacterEllipsis });
-            // under it: a small pill with the state, then the figures as small caps labels over their values (the session card's look)
-            var facts = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 18, 0, 0) };
-            if (!string.IsNullOrEmpty(slide.Status))
-                facts.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 3, 12, 4), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 26, 0),
-                    Background = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)), BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
-                    Child = new TextBlock { Text = slide.Status, FontSize = 14, FontWeight = FontWeights.SemiBold, FontFamily = Ui.Body, Foreground = new SolidColorBrush(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF)) }
-                });
-            for (int i = 0; i < slide.Figures.Count; i++)
-            {
-                if (i > 0) facts.Children.Add(new Border { Width = 1, Background = new SolidColorBrush(Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF)), Margin = new Thickness(0, 4, 22, 4) });
-                var fig = new StackPanel { Margin = new Thickness(0, 0, 22, 0), VerticalAlignment = VerticalAlignment.Center };
-                fig.Children.Add(new TextBlock { Text = slide.Figures[i][0], FontSize = 11, FontWeight = FontWeights.SemiBold, FontFamily = Ui.Body, Foreground = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF)) });
-                fig.Children.Add(new TextBlock { Text = slide.Figures[i][1], FontSize = 20, FontWeight = FontWeights.SemiBold, FontFamily = Ui.Display, Foreground = Brushes.White, Margin = new Thickness(0, 1, 0, 0) });
-                facts.Children.Add(fig);
-            }
-            if (facts.Children.Count > 0) words.Children.Add(facts);
-            captionA.Children.Add(words);
-            captionA.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(900)) { BeginTime = TimeSpan.FromMilliseconds(500), EasingFunction = Ui.Out() });
-            ((TranslateTransform)words.RenderTransform).BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(1100)) { BeginTime = TimeSpan.FromMilliseconds(500), EasingFunction = Ui.Out() });
-            captionB.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(600)));
-        }
-
         private static void Hide()
         {
             Showing = false;
-            if (turn != null) { turn.Stop(); turn = null; }
             if (tick != null) { tick.Stop(); tick = null; }
             var l = layer;
             layer = null;
+            clock = null; date = null;
             if (l == null) return;
             var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(400)) { EasingFunction = Ui.Out() };
             fade.Completed += (s, e) => { var p = l.Parent as Panel; if (p != null) p.Children.Remove(l); };
