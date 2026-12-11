@@ -2,6 +2,10 @@
 
 Selene (theme) and Selene Core (add-on) share one version number and are released together.
 
+## Unreleased
+
+- The YouTube Home tab loads from YouTube again. YouTube retired its Trending page (the old feed now answers HTTP 400), so the tab had quietly fallen back to a public Invidious server. It now reads YouTube's own live shelf the same way Invidious does, with the Invidious and search fallbacks still behind it.
+
 ## 1.5.15-3 - 2026-11-28 (Lanternfall Core 1.5.15; Lanternfall Browser 0.8.3)
 
 - Videos start sooner. The player libraries (shaka-player, hls.js) are now part of the add-on instead of being fetched from a CDN, so a video no longer waits on a third-party server before it can begin.

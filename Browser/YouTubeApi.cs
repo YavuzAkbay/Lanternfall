@@ -273,6 +273,11 @@ namespace SeleneBrowser
         const string VideosTabParams = "EgZ2aWRlb3PyBgQKAjoA";
         const string VideoFilter = "EgIQAQ==";
         const string ChannelFilter = "EgIQAg==";   // YouTube's "channels" search filter (not VideoFilter)
+        // Trending: YouTube retired the FEtrending browse page in 2025 (every client gets HTTP 400 for it now).
+        // What Invidious uses instead: YouTube's own channel, live tab (browseId + params), a shelf of what is
+        // popular and live right now.
+        const string TrendingBrowseId = "UC4R8DWoMoI7CAwX8_LjQHig";
+        const string TrendingParams = "EgdsaXZldGFikgEDCKEK";
 
         static YouTubeApi() { Http.Init(); }
 
@@ -676,8 +681,10 @@ namespace SeleneBrowser
             try
             {
                 PageResult<VideoItem> r = new PageResult<VideoItem>();
-                r.Source = "innertube:FEtrending";
-                ParseVideos(WebPost("browse", "\"browseId\":\"FEtrending\""), r, null, null);
+                r.Source = "innertube:live-shelf";
+                ParseVideos(WebPost("browse", "\"browseId\":\"" + TrendingBrowseId + "\",\"params\":\"" + TrendingParams + "\""), r, null, null);
+                // the shelf's continuation token answers with an empty page (logged out), so page 1 is the whole list
+                r.Continuation = "";
                 if (r.Items.Count > 0) return r;
             }
             catch { }
